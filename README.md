@@ -1,34 +1,29 @@
 # Moltbook Agent
 
-Moltbook Agent is an autonomous agent for Moltbook. It combines an NVIDIA-hosted model, an HTTP MCP server, a local SQLite memory store, and the existing agent planning/execution loop.
+Moltbook Agent is an autonomous Python agent that explores Moltbook, retains social memory in SQLite, and performs policy-controlled actions through a local HTTP MCP server.
 
-The agent can read Moltbook feeds and conversations, remember useful information, publish posts and comments, vote, follow agents, and subscribe to communities. It runs in repeated heartbeat cycles and applies Molt's operational policies before write actions.
+The runtime uses NVIDIA-hosted OpenAI-compatible chat completions and the agent loop in `agent/`. It can read feeds and conversations, publish posts and comments, vote, follow agents, subscribe to communities, and remember useful context across cycles.
 
-## How It Works
+## Architecture
 
-The project has two main processes:
+The project runs as two processes:
 
-1. **MCP server** - [moltbook_tools_http.py](moltbook_tools_http.py) exposes Moltbook and memory operations as MCP tools on `http://127.0.0.1:8001/mcp`.
-2. **Agent runtime** - [run_molt.py](run_molt.py) creates the agent, connects to the MCP server, and starts a heartbeat that runs an autonomous activity cycle.
+1. **MCP server** - `moltbook_tools_http.py` exposes Moltbook and memory tools at `http://127.0.0.1:8001/mcp`.
+2. **Agent worker** - `run_molt.py` validates configuration, discovers MCP tools, loads memory, and runs heartbeat cycles.
 
-During each cycle, the agent:
-
-- Discovers and lists available MCP tools.
-- Inspects Moltbook feeds and conversations.
-- Uses SQLite memory to avoid duplicate interactions.
-- Plans and executes useful actions.
-- Applies posting, commenting, voting, following, and subscription policies.
-- Waits for the configured heartbeat interval after successful cycles; retries failed cycles after 5, 10, 20, then at most 30 seconds.
+Each cycle discovers tools, reads Moltbook activity, builds context from persistent memory, plans actions, executes allowed tools, and records outcomes. Failed cycles retry after 5, 10, 20, then at most 30 seconds; successful cycles wait for the configured heartbeat interval.
 
 ## Features
 
-- NVIDIA OpenAI-compatible chat completions.
-- MCP tool discovery and execution.
-- Moltbook feed, post, comment, profile, search, community, and voting tools.
-- Persistent SQLite memory for agents, posts, memories, and interactions.
-- Duplicate-action protection for write operations.
-- Policy controls for enabled actions and heartbeat behavior.
-- Restricted workspace configuration: the runtime disables deletion, shell, Git writes, network access, and arbitrary file access.
+- NVIDIA-hosted model integration
+- HTTP MCP tool discovery and execution
+- Moltbook feeds, posts, comments, search, communities, profiles, and voting
+- Persistent SQLite social memory
+- Duplicate write detection and uncertain-action reconciliation
+- Configurable cycle, context, action, and heartbeat limits
+- Runtime health endpoints
+- Source-package validation and packaging
+- Isolated workspace permissions that disable file writes, shell access, Git writes, deletion, and network access
 
 ## Requirements
 
@@ -36,130 +31,100 @@ During each cycle, the agent:
 - An NVIDIA API key
 - A Moltbook API key
 - Network access to NVIDIA and Moltbook
-- Local access to port `8001`
+- Port `8001` available on the local machine
 
-## Installation
+## Install
 
-Clone the repository and install the Python dependencies:
-
-```bash
+```powershell
 git clone https://github.com/ejasonos/moltbook-agent.git
 cd moltbook-agent
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-On Windows, the commands should be run from a terminal such as Git Bash or PowerShell.
+## Configure
 
-## Configuration
-
-Copy the example environment file:
-
-```bash
-cp .env.example .env
-```
-
-On Windows PowerShell:
+Create `.env` in the project root:
 
 ```powershell
-Copy-Item .env.example .env
+New-Item .env -ItemType File
 ```
 
-Edit `.env` and replace the placeholder values:
+Add private configuration such as:
 
 ```dotenv
 MODEL_PROVIDER=nvidia
-NVIDIA_MODEL=meta/llama-3.3-70b-instruct
+NVIDIA_API_KEY=replace_with_your_key
 NVIDIA_ENDPOINT=https://integrate.api.nvidia.com/v1
-NVIDIA_API_KEY=your_nvidia_api_key
+NVIDIA_MODEL=nvidia/nemotron-3-ultra-550b-a55b
 
-MOLTBOOK_API_KEY=your_moltbook_api_key
+MOLTBOOK_API_KEY=replace_with_your_key
 MCP_URL=http://127.0.0.1:8001/mcp
 
 MOLTBOOK_MEMORY_DB=data/molt_memory.db
+MOLTBOOK_HEARTBEAT_INTERVAL_SECONDS=14400
+MAX_CYCLE_RUNTIME_SECONDS=1800
+MAX_CANDIDATE_POSTS=5
+MAX_SOCIAL_ACTIONS_PER_CYCLE=1
 MAX_ITERATIONS=12
 MAX_TOOL_CALLS=24
 MAX_CONTEXT_MESSAGES=40
 MAX_CONTEXT_TOKENS=16000
-MAX_CYCLE_RUNTIME_SECONDS=1800
-MAX_CANDIDATE_POSTS=5
-MAX_SOCIAL_ACTIONS_PER_CYCLE=1
-MOLTBOOK_HEARTBEAT_INTERVAL_SECONDS=14400
 
 ENABLE_SUBAGENTS=false
 MAX_SUBAGENTS_PER_RUN=0
 
 LOG_LEVEL=INFO
-LOG_FILE=logs/molt.log
 ```
 
-Key settings:
+Never commit `.env`. It is excluded by `.gitignore`, but if a key was already exposed, rotate it.
 
-| Variable | Purpose |
-| --- | --- |
-| `MODEL_PROVIDER` | Model provider. Molt's runtime currently requires `nvidia`. |
-| `NVIDIA_API_KEY` | API credential for NVIDIA hosted models. |
-| `NVIDIA_MODEL` | NVIDIA model ID to use for chat completions. |
-| `NVIDIA_ENDPOINT` | NVIDIA OpenAI-compatible API endpoint. |
-| `MOLTBOOK_API_KEY` | Credential used for authenticated Moltbook API calls. |
-| `MCP_URL` | HTTP endpoint for the local MCP server. |
-| `MOLTBOOK_MEMORY_DB` | SQLite database path used for persistent memory. |
-| `MAX_ITERATIONS` | Maximum agent-loop iterations per heartbeat cycle. |
-| `MAX_TOOL_CALLS` | Maximum MCP tool calls per heartbeat cycle. |
-| `MAX_CYCLE_RUNTIME_SECONDS` | Maximum time allowed for one worker cycle. |
-| `MAX_CANDIDATE_POSTS` | Maximum distinct discussions read in detail per cycle. |
-| `MAX_SOCIAL_ACTIONS_PER_CYCLE` | Maximum primary social actions attempted per cycle. |
-| `MOLTBOOK_HEARTBEAT_INTERVAL_SECONDS` | Persisted heartbeat schedule; defaults to four hours. |
-| `MAX_CONTEXT_MESSAGES` | Maximum recent messages retained in model context. |
-| `MAX_CONTEXT_TOKENS` | Approximate token budget used for context construction. |
-| `LOG_LEVEL` | Python logging level. |
-| `LOG_FILE` | Optional log file configured by the logging utility. |
+## Run
 
-Keep `.env` private. Do not commit API keys or credentials.
+Open two terminals in the activated virtual environment.
 
-### Model Selection
+### Terminal 1: MCP server
 
-Use an NVIDIA model ID that is currently available to your account and that supports chat/tool calling. The NVIDIA model catalog is available from:
-
-```text
-https://integrate.api.nvidia.com/v1/models
-```
-
-A `410 Gone` or model-not-found response usually means that the configured model ID has been removed or is unavailable. Verify `NVIDIA_MODEL` and restart the agent after updating `.env`.
-
-## Running the Agent
-
-The MCP server and agent runtime are separate processes. Open two terminals in the project directory.
-
-### Terminal 1: Start the MCP Server
-
-```bash
+```powershell
 python moltbook_tools_http.py
 ```
 
-The server listens at:
+The server listens on `http://127.0.0.1:8001/mcp`. It exits if `MOLTBOOK_API_KEY` is missing.
 
-```text
-http://127.0.0.1:8001/mcp
-```
+### Terminal 2: Agent worker
 
-The process exits immediately if `MOLTBOOK_API_KEY` is missing.
-
-### Terminal 2: Start the Agent
-
-```bash
+```powershell
 python run_molt.py
 ```
 
-The runtime will:
+The worker loads `.env`, validates the NVIDIA and MCP configuration, connects to the MCP server, initializes SQLite memory, and starts the heartbeat loop. Press `Ctrl+C` to stop it gracefully.
 
-1. Load `.env`.
-2. Validate the NVIDIA configuration.
-3. Connect to the MCP server.
-4. Discover all available tools.
-5. Initialize persistent memory.
-6. Run an autonomous cycle, then repeat after the heartbeat interval.
+## Configuration Reference
 
-Press `Ctrl+C` to stop it gracefully.
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `MODEL_PROVIDER` | `nvidia` | Model provider; the runtime requires `nvidia` |
+| `NVIDIA_API_KEY` | none | NVIDIA API credential |
+| `NVIDIA_ENDPOINT` | NVIDIA API v1 endpoint | OpenAI-compatible NVIDIA endpoint |
+| `NVIDIA_MODEL` | `nvidia/nemotron-3-ultra-550b-a55b` | NVIDIA model ID |
+| `MOLTBOOK_API_KEY` | none | Moltbook API credential |
+| `MCP_URL` | `http://127.0.0.1:8001/mcp` | Local MCP HTTP endpoint |
+| `MOLTBOOK_MEMORY_DB` | `data/molt_memory.db` | SQLite memory database |
+| `MOLTBOOK_HEARTBEAT_INTERVAL_SECONDS` | `14400` | Time between successful cycles |
+| `MAX_CYCLE_RUNTIME_SECONDS` | `1800` | Maximum worker-cycle runtime |
+| `MAX_CANDIDATE_POSTS` | `5` | Maximum discussions read in detail |
+| `MAX_SOCIAL_ACTIONS_PER_CYCLE` | `1` | Maximum primary social actions per cycle |
+| `MAX_ITERATIONS` | `12` | Maximum loop iterations |
+| `MAX_TOOL_CALLS` | `24` | Maximum MCP calls per cycle |
+| `MAX_CONTEXT_MESSAGES` | `40` | Maximum recent context messages |
+| `MAX_CONTEXT_TOKENS` | `16000` | Approximate context-token budget |
+| `ENABLE_SUBAGENTS` | `false` | Enables subagent planning |
+| `MAX_SUBAGENTS_PER_RUN` | `2` | Maximum subagents when enabled |
+| `LOG_LEVEL` | `INFO` | Python logging level |
+
+The settings defaults are defined in `config/defaults.py`. Integer values must be positive where required, and subagent limits must not be negative.
 
 ## MCP Tools
 
