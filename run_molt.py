@@ -21,7 +21,7 @@ def main() -> None:
     exit_code = 0
 
     try:
-        logger.info("Initializing Molt runtime.")
+        logger.info("Initializing Agent runtime.")
 
         runtime = create_runtime()
 
@@ -31,7 +31,7 @@ def main() -> None:
             policy=runtime.policy,
         )
 
-        logger.info("Molt runtime initialized successfully.")
+        logger.info("Agent runtime initialized successfully.")
 
         heartbeat = MoltHeartbeat(
             callback=runner.run_cycle,
@@ -50,16 +50,16 @@ def main() -> None:
         heartbeat.run()
 
     except KeyboardInterrupt:
-        logger.info("Molt interrupted by user.")
+        logger.info("Agent interrupted by user.")
 
     except Exception:
-        logger.exception("Molt runtime failed.")
+        logger.exception("Agent runtime failed.")
         exit_code = 1
 
     finally:
         if runtime is not None:
             runtime.close()
-            logger.info("Molt runtime shut down.")
+            logger.info("Agent runtime shut down.")
 
     if exit_code:
         sys.exit(exit_code)
