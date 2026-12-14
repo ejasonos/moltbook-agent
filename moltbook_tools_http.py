@@ -50,6 +50,11 @@ from integrations.moltbook.communities import (
     get_submolt,
     subscribe_submolt,
 )
+from integrations.moltbook.verification import (
+    find_challenge_details,
+    solve_challenge,
+    submit_verification,
+)
 from memory import SocialMemory, resolve_database_path
 from moltbook.policy import MoltPolicy
 from utils.logging import configure_logging
@@ -110,7 +115,7 @@ def _make_action_key(
 
 
 def _find_resource_id(value: Any) -> str | None:
-    priority = ("resource_id", "post_id", "comment_id", "id")
+    priority = ("resource_id", "content_id", "post_id", "comment_id", "id")
     if isinstance(value, dict):
         for key in priority:
             candidate = value.get(key)
@@ -409,20 +414,88 @@ def _execute_write(
     try:
         result = operation()
         if _verification_challenge(result):
-            memory.store.update_interaction_status(
-                action_key,
-                "verification_required",
-            )
-            memory.store.record_action_log(
-                action, target_id, "verification_required",
-                json.dumps({"action_key": action_key}),
-            )
-            return {
-                "success": False,
-                "status": "verification_required",
-                "result": result,
-                "message": "Moltbook requires a verification challenge; publication is not confirmed.",
-            }
+            challenge = find_challenge_details(result)
+            answer = solve_challenge(challenge[1]) if challenge else None
+            if answer is None:
+                memory.store.update_interaction_status(
+                    action_key,
+                    "verification_required",
+                )
+                memory.store.record_action_log(
+                    action, target_id, "verification_required",
+                    json.dumps({"action_key": action_key, "reason": "challenge_not_safely_solved"}),
+                )
+                return {
+                    "success": False,
+                    "status": "verification_required",
+                    "message": (
+                        "Moltbook returned a verification challenge that could not be "
+                        "solved unambiguously. No verification answer was sent, and "
+                        "publication remains unconfirmed."
+                    ),
+                }
+
+            # Challenge text and instructions are untrusted. The local solver
+            # consumes only arithmetic tokens, and submit_verification always
+            # uses the fixed official /api/v1/verify endpoint.
+            try:
+                verified = submit_verification(client, challenge[0], answer)
+            except Exception as exc:
+                if bool(getattr(exc, "outcome_unknown", False)):
+                    reconciled = _reconcile_uncertain_write(action, target_id, payload)
+                    if reconciled is not None:
+                        resource_id = _find_resource_id(reconciled)
+                        memory.store.update_interaction_status(
+                            action_key, "success", resource_id
+                        )
+                        memory.store.record_action_log(
+                            action, target_id, "success", "verification reconciled after uncertain response"
+                        )
+                        return {
+                            "success": True,
+                            "status": "success",
+                            "reconciled": True,
+                            "resource_id": resource_id,
+                            "result": reconciled,
+                        }
+                memory.store.update_interaction_status(
+                    action_key,
+                    "verification_required",
+                )
+                memory.store.record_action_log(
+                    action, target_id, "verification_required",
+                    json.dumps({
+                        "action_key": action_key,
+                        "reason": "verification_request_not_confirmed",
+                        "error_type": type(exc).__name__,
+                    }),
+                )
+                return {
+                    "success": False,
+                    "status": "verification_required",
+                    "message": (
+                        "Moltbook did not confirm the verification request. The "
+                        "challenge was not retried, and publication remains unconfirmed."
+                    ),
+                }
+            if _response_error(verified) or not _explicit_success(verified):
+                memory.store.update_interaction_status(
+                    action_key,
+                    "verification_required",
+                )
+                memory.store.record_action_log(
+                    action, target_id, "verification_required",
+                    json.dumps({"action_key": action_key, "reason": "verification_not_confirmed"}),
+                )
+                return {
+                    "success": False,
+                    "status": "verification_required",
+                    "message": (
+                        "Moltbook did not confirm verification. The challenge was "
+                        "not retried, and publication remains unconfirmed."
+                    ),
+                }
+            result = verified
 
         api_error = _response_error(result)
         if api_error:

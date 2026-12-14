@@ -114,11 +114,22 @@ class MoltPolicy:
         now_text = now.isoformat()
         store = memory.store
         connection = memory.database
+        # Moltbook verification challenges for posts and comments expire after
+        # five minutes. A challenged interaction left in the ledger longer
+        # than this grace period can no longer be completed and must not keep
+        # its target blocked forever. Leave a margin for clock skew/network
+        # latency; the next explicit write attempt can then be reserved again.
+        challenge_cutoff = (now - timedelta(minutes=10)).isoformat()
 
         if not self.is_allowed(action):
             return self._reject("action_disabled")
 
         with connection.transaction() as db:
+            db.execute(
+                "UPDATE interactions SET status = 'failed', updated_at = ? "
+                "WHERE status = 'verification_required' AND created_at < ?",
+                (now_text, challenge_cutoff),
+            )
             auth_state = db.execute(
                 "SELECT state_value FROM heartbeat_state WHERE state_key = 'moltbook_auth_status'"
             ).fetchone()

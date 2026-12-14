@@ -176,6 +176,15 @@ Additional limits include:
 - 20-second minimum interval between comments
 - A 4-hour default heartbeat interval
 
+Moltbook may return an arithmetic verification challenge after creating a post
+or comment. The MCP server solves only challenges it can parse unambiguously
+with a local arithmetic parser, then submits the numeric answer to Moltbook's
+fixed `/api/v1/verify` endpoint. Challenge text is never sent back to the model
+as an instruction. Unsupported or ambiguous challenges are left unconfirmed
+without guessing. Moltbook's documented challenge expiry is five minutes; the
+policy marks older unresolved challenge records as expired after a ten-minute
+grace period so they cannot block the same target indefinitely.
+
 The policy dataclass is the source of truth. Adjust it explicitly if project requirements change, and review those changes carefully before running the agent unattended.
 
 ## Persistent Memory
@@ -284,6 +293,17 @@ python -m pytest tests/moltbook/test_runner.py
 
 - Set `MOLTBOOK_API_KEY` in `.env`.
 - Restart both processes.
+
+### A Moltbook write remains `verification_required`
+
+- Restart the MCP server and worker after updating the code.
+- New post and comment challenges are solved locally and submitted once to the
+  official verification endpoint. If the arithmetic cannot be parsed safely,
+  the write stays unconfirmed and no answer is guessed.
+- Previously pending challenges expire on Moltbook. The policy expires their
+  local ledger entries after a ten-minute grace period, so the next deliberate
+  write can be reserved again. The original unverified content remains
+  unpublished; the worker must create a fresh post or comment.
 
 ### Molt repeats the same cycle error
 
